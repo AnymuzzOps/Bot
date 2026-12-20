@@ -1,4 +1,6 @@
 import { bearerAuth } from 'hono/bearer-auth'
+import { googleRequest } from './google'
+import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
@@ -33,7 +35,7 @@ app.use('*', async (c, next) => {
   c.header('Access-Control-Allow-Methods', 'POST, OPTIONS')
   if (c.req.method === 'OPTIONS') return c.body(null, 204)
   if (c.req.method !== 'POST') return c.json({ error: 'Método no permitido.' }, 405)
-  if (!c.env.GEMINI_API_KEY) return c.json({ error: 'Gemini sin configurar.' }, 503)
+  if (!c.env.GEMINI_API_KEY?.trim()) return c.json({ error: 'Gemini sin configurar.' }, 503)
   const { success } = await c.env.LIMIT.limit({ key: c.req.header('CF-Connecting-IP') || 'local' })
   if (!success) return c.json({ error: 'Límite local. Espera un minuto.' }, 429, { 'Retry-After': '60' })
   const token = c.env.JARVIS_ACCESS_TOKEN
@@ -97,59 +99,8 @@ app.post('/api/gemini', async (c) => {
               },
             },
           ]
-  try {
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/' + endpoint, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.env.GEMINI_API_KEY },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(45000),
-    })
-    if (!res.ok && q.kind === 'live') {
-      const hint =
-        res.status === 429
-          ? 'Cuota de Google agotada.'
-          : res.status === 403 || res.status === 401
-            ? 'Comprueba los permisos de la clave de Gemini.'
-            : res.status === 404
-              ? 'Comprueba la disponibilidad del modelo y de auth_tokens.'
-              : res.status === 400
-                ? 'Google rechazó la clave o la configuración de Live.'
-                : 'Google no pudo emitir el token.'
-      return c.json(
-        { error: 'Token efímero · ' + q.model + ' · Google HTTP ' + res.status + '. ' + hint },
-        res.status === 429 ? 429 : 502,
-      )
-    }
-    if (!res.ok)
-      return c.json(
-        {
-          error:
-            res.status === 429
-              ? 'Cuota agotada. Cambia de modelo o espera.'
-              : res.status === 403
-                ? 'Revisa los permisos de Gemini.'
-                : 'Gemini rechazó la solicitud (' + res.status + ').',
-          retry: [429, 503, 404].includes(res.status),
-        },
-        res.status === 429 ? 429 : 502,
-      )
-    const result = await res.json<{ name?: string }>()
-    if (q.kind === 'live' && (typeof result?.name !== 'string' || !/^auth_tokens\/\S+$/.test(result.name)))
-      return c.json({ error: 'Token efímero · Google no devolvió un token Live válido.' }, 502)
-    if (q.kind === 'live') return c.json({ name: result.name })
-    const data = result as { candidates?: unknown[]; embedding?: { values?: number[] } }
-    if (q.kind === 'embed') return c.json({ embedding: { values: data.embedding?.values } })
-    return c.json({ candidates: data.candidates })
-  } catch (error) {
-    if (q.kind === 'live') {
-      const reason =
-        error instanceof Error && error.name === 'TimeoutError'
-          ? 'Tiempo de espera agotado.'
-          : 'Sin respuesta válida de Google.'
-      return c.json({ error: 'Token efímero · POST /v1beta/auth_tokens · ' + reason }, 502)
-    }
-    return c.json({ error: 'No se pudo conectar con Gemini.' }, 502)
-  }
+  const result = await googleRequest(c.env.GEMINI_API_KEY, endpoint, body, q.kind === 'embed' ? embedding : q.model)
+  if (!result.ok) return c.json(result.payload, result.status as ContentfulStatusCode)
+  return c.json(result.payload)
 })
 export default app

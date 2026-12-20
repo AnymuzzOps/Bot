@@ -190,3 +190,85 @@ test('gestión por sección, edición, consulta y eliminación confirmada', asyn
     (await execute({ name: 'gestionar', args: { seccion: 'conversations', accion: 'eliminar' } })).response.error,
   )
 })
+
+test('Transporte Google sin redirecciones, con diagnóstico seguro de errores', async (t) => {
+  const key = 'clave-no-publicar'
+  const env = {
+    ALLOWED_ORIGINS: 'https://bot.test',
+    JARVIS_ACCESS_TOKEN: 'v'.repeat(40),
+    GEMINI_API_KEY: key,
+    LIMIT: { limit: async () => ({ success: true }) },
+  }
+  const logs = t.mock.method(console, 'error', () => {})
+  const google = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }),
+  )
+  const send = () =>
+    worker.request(
+      '/api/gemini',
+      {
+        method: 'POST',
+        headers: {
+          origin: env.ALLOWED_ORIGINS,
+          Authorization: 'Bearer ' + env.JARVIS_ACCESS_TOKEN,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          kind: 'chat',
+          model: 'gemini-3.5-flash-lite',
+          contents: [{ role: 'user', parts: [{ text: 'mensaje-privado' }] }],
+        }),
+      },
+      env,
+    )
+  assert.equal((await send()).status, 200)
+  const [url, opts] = google.mock.calls[0].arguments
+  assert.equal(
+    url,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+  )
+  assert.equal(opts.redirect, 'manual')
+  assert.equal(opts.headers['x-goog-api-key'], key)
+  const cases = [
+    [
+      502,
+      'REDIRECT',
+      async () => new Response(null, { status: 302, headers: { Location: 'https://example.org/' + key } }),
+    ],
+    [
+      403,
+      'API_KEY_INVALID',
+      async () =>
+        Response.json({ error: { message: key, details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 403 }),
+    ],
+    [502, 'INVALID_JSON', async () => new Response('<html>' + key)],
+    [502, 'EMPTY_BODY', async () => new Response('')],
+    [
+      502,
+      'DNS',
+      async () => {
+        throw new TypeError('ENOTFOUND ' + key)
+      },
+    ],
+    [
+      504,
+      'TIMEOUT',
+      async () => {
+        throw new DOMException(key, 'TimeoutError')
+      },
+    ],
+  ] as const
+  for (const [status, code, respond] of cases) {
+    google.mock.mockImplementation(respond)
+    const res = await send()
+    assert.equal(res.status, status)
+    const report = await res.json()
+    const log = logs.mock.calls.at(-1)!.arguments[0]
+    assert.equal(log.code, code)
+    assert.ok(report.error.includes(log.id))
+    assert.ok(report.error.includes(code))
+    for (const sensitive of [key, env.JARVIS_ACCESS_TOKEN, 'mensaje-privado'])
+      assert.ok(!JSON.stringify([report, log]).includes(sensitive))
+  }
+  assert.equal(google.mock.callCount(), cases.length + 1)
+})
