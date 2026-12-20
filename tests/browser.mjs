@@ -46,6 +46,10 @@ async function setup() {
     }
     const q = req.postDataJSON()
     if (req.headers().authorization !== 'Bearer ' + token) return r.fulfill({ status: 401, json: {} })
+    if (q.kind === 'chat' && q.contents[0].parts[0].text === 'Responde únicamente OK.') {
+      assert.equal(q.contents.length, 1)
+      return r.fulfill({ json: { candidates: [{ content: { parts: [{ text: 'OK' }] } }] } })
+    }
     if (q.kind === 'live' && liveFailure === 'network') return r.abort()
     if (q.kind === 'live' && liveFailure === 'token') return r.fulfill({ json: {} })
     if (q.kind === 'live') return r.fulfill({ json: { name: 'auth_tokens/mock' } })
@@ -113,6 +117,10 @@ try {
     await go('settings')
     await p.getByLabel('Token de Jarvis').fill(token)
     await p.getByText('Usar token').click()
+    await p.getByText('Probar conexión con Gemini').click()
+    await p.getByText(/Texto · gemini-3.5-flash-lite respondió/).waitFor()
+    await p.getByText(/Live · gemini-4-live emitió/).waitFor()
+    assert.equal(await p.evaluate(()=>window.track),undefined)
     await go('chat')
     await p.locator('textarea').fill('prueba')
     await p.locator('textarea').press('Enter')

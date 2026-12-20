@@ -1,6 +1,7 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react'
 import { Download, Moon, Save, Upload, UserRound } from 'lucide-react'
-import {enabled,hasAccessToken,setAccessToken} from '../lib/gemini'
+import {textModels, liveModels} from '../../../worker/src/models'
+import {enabled,hasAccessToken,setAccessToken,request} from '../lib/gemini'
 import { api, apiData } from '../lib/api'
 import type { Profile } from '../lib/types'
 import { useToast } from '../context/ToastContext'
@@ -14,6 +15,27 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false)
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge')
   const [authorized,setAuthorized]=useState(hasAccessToken)
+  const [checking,setChecking]=useState(false)
+  const [checks,setChecks]=useState<string[]>([])
+  const checkGemini=async()=>{
+    setChecking(true)
+    setChecks([])
+    const textModel = localStorage.getItem('bot.text') || textModels[0]
+    const liveModel = localStorage.getItem('bot.voice') || liveModels[0]
+    const results = await Promise.allSettled([
+      request({kind:'chat', model:textModel, contents:[{role:'user',parts:[{text:'Responde únicamente OK.'}]}]}).then(data=>{
+        if (!data?.candidates?.[0]?.content?.parts?.some((part:{text?:string})=>part.text)) throw Error('Sin respuesta de texto.')
+        return textModel+' respondió.'
+      }),
+      request({kind:'live',model:liveModel}).then(data=>{
+        if (!data?.name?.startsWith('auth_tokens/')) throw Error('Falta el token efímero.')
+        return liveModel+' emitió un token efímero.'
+      }),
+    ])
+    setChecks(results.map((result,i)=>(i?'Live · ':'Texto · ')+(result.status==='fulfilled'?result.value:result.reason.message)))
+    setAuthorized(hasAccessToken())
+    setChecking(false)
+  }
   const tokenField=useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const { showToast } = useToast()
@@ -95,6 +117,7 @@ export function SettingsPage() {
           <form className="backup-actions" onSubmit={event=>{
             event.preventDefault()
             try {
+              setChecks([])
               setAccessToken(authorized?'':tokenField.current!.value.trim())
               setAuthorized(hasAccessToken())
               showToast(authorized?'Token retirado.':'Token en memoria. Se validará al usar la IA.')
@@ -102,8 +125,11 @@ export function SettingsPage() {
             finally { if(tokenField.current)tokenField.current.value='' }
           }}>
             {!authorized && <input aria-label="Token de Jarvis" ref={tokenField} type="password" autoComplete="off" required minLength={32}/>}
-            <button className="button ghost">{authorized?'Retirar token':'Usar token'}</button>
+            <button disabled={checking} className="button ghost">{authorized?'Retirar token':'Usar token'}</button>
+            {authorized && <button type="button" className="button ghost" disabled={checking} onClick={checkGemini}>{checking?'Probando…':'Probar conexión con Gemini'}</button>}
           </form>
+          {authorized && <p>La prueba consume una consulta de texto y un token Live. No abre el micrófono ni envía tu historial.</p>}
+          <div role="status">{checks.map(line=><p key={line}>{line}</p>)}</div>
         </article>}
         <article className="panel-card full-settings-card">
           <div className="settings-section-title"><Download size={21} /><div><h3>Respaldo de datos</h3><p>Exporta todo en JSON o recupera una copia anterior.</p></div></div>

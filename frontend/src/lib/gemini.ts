@@ -166,7 +166,7 @@ export async function chat(message: string, model: string, notify: (s: string) =
     } catch (e) {
       if (i || !(e as any).retry) throw e
       model = textModels.find((x) => x !== model)!
-      notify('Modelo no disponible. Usando ' + model)
+      notify((e as Error).message + ' Usando ' + model)
       data = await request({ kind: 'chat', model, contents })
     }
     const content = data.candidates?.[0]?.content
