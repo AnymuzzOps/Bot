@@ -1,4 +1,4 @@
-import { DEFAULT_TIMEZONE, currentYearMonth, localDateISO } from './dates'
+import { getChileCurrentYearMonth, getChileTodayISO } from './dates'
 
 export type RecurringProjection = { amount: unknown; frequency: string }
 
@@ -21,15 +21,18 @@ export const billingDateForMonth = (month: string, billingDay: number) => {
   return `${month}-${String(day).padStart(2, '0')}`
 }
 
-export const nextMonthlyBillingDate = (billingDay: number, from = new Date(), timezone = DEFAULT_TIMEZONE) => {
-  const today = localDateISO(timezone, from)
-  const [initialYear, initialMonth] = currentYearMonth(timezone, from).split('-').map(Number)
+export const nextMonthlyBillingDate = (billingDay: number, from = new Date()) => {
+  const today = getChileTodayISO(from)
+  const [initialYear, initialMonth] = getChileCurrentYearMonth(from).split('-').map(Number)
   let year = initialYear
   let monthIndex = initialMonth - 1
   let candidate = billingDateForMonth(`${year}-${String(monthIndex + 1).padStart(2, '0')}`, billingDay)
   if (candidate < today) {
     monthIndex += 1
-    if (monthIndex === 12) { year += 1; monthIndex = 0 }
+    if (monthIndex === 12) {
+      year += 1
+      monthIndex = 0
+    }
     candidate = billingDateForMonth(`${year}-${String(monthIndex + 1).padStart(2, '0')}`, billingDay)
   }
   return candidate

@@ -1,34 +1,7 @@
-# Seguridad
+# Seguridad y privacidad
 
-## Secretos
-
-Nunca agregues `GROQ_API_KEY`, `.dev.vars`, archivos `.env` ni claves administrativas al repositorio.
-
-En Cloudflare configura los secretos con:
-
-```bash
-npx wrangler secret put GROQ_API_KEY
-npx wrangler secret put SUPABASE_URL
-npx wrangler secret put SUPABASE_PUBLISHABLE_KEY
-```
-
-La clave pública de Supabase puede estar en el frontend porque las políticas RLS controlan el acceso. No uses `service_role` en el navegador.
-
-## Controles implementados
-
-- Validación del JWT en cada petición privada.
-- RLS activa en todas las tablas expuestas.
-- Políticas por `auth.uid()` para seleccionar, crear, modificar y eliminar.
-- CORS restringido a orígenes configurados.
-- Validación de cuerpos con Zod.
-- Límites de longitud y cantidad en entradas y listados.
-- Tool calling con lista cerrada de operaciones permitidas.
-- Clave Groq disponible únicamente en el Worker.
-
-## Recomendaciones de producción
-
-- Configura exactamente el origen de GitHub Pages en `ALLOWED_ORIGINS`.
-- Activa confirmación de correo en Supabase Auth.
-- Revisa los logs y límites de consumo de Groq y Cloudflare.
-- Considera Cloudflare Rate Limiting o Turnstile si la aplicación será pública.
-- Para datos financieros reales, usa la aplicación como registro personal y no como sistema contable certificado.
+- Configura GEMINI_API_KEY con Wrangler. Toda variable VITE se incorpora al cliente. Nunca incluyas claves en el frontend, en el respaldo ni en el repositorio.
+- El Worker comprueba el origen y limita a 60 peticiones por minuto por IP mediante Cloudflare. Un cliente externo puede falsificar Origin. Fija cuotas y alertas de gasto en Google y ajusta los límites de Cloudflare antes de exponer el servicio.
+- El token de voz permite iniciar una sesión durante un minuto y expira a los 30 minutos. No registres la URL del WebSocket.
+- Al usar IA se envían a Google mensajes, contexto reciente, recuerdos para indexación o consulta y resultados de herramientas. El audio viaja directamente a Google durante Live.
+- Los datos locales y las copias JSON están sin cifrar. Cualquier persona con acceso al perfil del navegador puede consultarlos. Borrar los datos del sitio elimina la base. Conserva copias privadas y usa un origen dedicado, ya que IndexedDB se comparte entre rutas del mismo origen.

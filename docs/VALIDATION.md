@@ -1,28 +1,9 @@
-# Validación realizada
+# Validación
 
-Fecha: 1 de julio de 2026.
+Desde la raíz ejecuta `npm ci`, `npm test` y `npm run build`. Para comprobar el paquete de Cloudflare sin publicar ejecuta `npx wrangler deploy --dry-run` en worker.
 
-Se ejecutaron correctamente:
-
-```bash
-npm install
-npm run typecheck
-VITE_SUPABASE_URL=https://example.supabase.co \
-VITE_SUPABASE_PUBLISHABLE_KEY=test \
-VITE_API_URL=http://localhost:8787 \
-npm run build --workspace frontend
-
-cd worker
-npx wrangler deploy --dry-run
-```
-
-Resultados:
-
-- TypeScript sin errores en frontend y Worker.
-- Compilación de producción de Vite completada.
-- Empaquetado del Cloudflare Worker completado mediante `wrangler deploy --dry-run`.
-- Prueba local de `GET /health`: HTTP 200.
-- Pruebas locales de `/api/tasks` y `/api/chat` sin token: HTTP 401, confirmando que las rutas existen y exigen autenticación.
-- `npm audit`: cero vulnerabilidades conocidas al momento de generar el proyecto.
-
-Las integraciones reales con Supabase y Groq requieren las credenciales del propietario y no se ejecutaron con datos de producción.
+1. Sin VITE_API_URL abre el panel, crea una tarea y recarga. Comprueba que la tarea persiste y el chat muestra el historial local.
+2. Exporta una copia, modifica los datos y prueba combinar, cancelar el reemplazo y restaurar. Una copia dañada debe dejar el estado intacto.
+3. Con Worker y cuota de prueba pide guardar un recuerdo y búscalo con un sinónimo. Rechaza una eliminación y comprueba el registro.
+4. En HTTPS concede permiso de micrófono, habla, interrumpe la reproducción y detén la sesión. Comprueba transcripciones, cierre de captura y ausencia de claves persistentes en la red del navegador.
+5. Simula un 429 inicial en texto y comprueba que cambia el modelo sin duplicar escrituras. En Live cambia el selector si se agota la cuota.

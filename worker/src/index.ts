@@ -1,96 +1,100 @@
 import { Hono } from 'hono'
-import { cors } from 'hono/cors'
-import { logger } from 'hono/logger'
+import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
-import type { AppEnv } from './types'
-import { requireAuth } from './lib/auth'
-import { HttpError } from './lib/errors'
-import { tasksRoutes } from './routes/tasks'
-import { shoppingRoutes } from './routes/shopping'
-import { inventoryRoutes } from './routes/inventory'
-import { financesRoutes } from './routes/finances'
-import { memoriesRoutes } from './routes/memories'
-import { profileRoutes } from './routes/profile'
-import { conversationsRoutes } from './routes/conversations'
-import { chatRoutes } from './routes/chat'
-import { dashboardRoutes } from './routes/dashboard'
-import { searchRoutes } from './routes/search'
-import { backupRoutes } from './routes/backup'
-import { membersRoutes } from './routes/members'
-import { householdRoutes } from './routes/household'
-import { calendarRoutes } from './routes/calendar'
-import { recurringExpensesRoutes } from './routes/recurringExpenses'
+import { embedding, textModels, liveModels, tools, instructions } from './models'
 
-const app = new Hono<AppEnv>()
-
-app.use('*', logger())
+type Env = { GEMINI_API_KEY: string; ALLOWED_ORIGINS: string; LIMIT: RateLimit }
+const app = new Hono<{ Bindings: Env }>()
 app.use('*', async (c, next) => {
-  const allowed = (c.env.ALLOWED_ORIGINS || 'http://localhost:5173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean)
-
-  return cors({
-    origin: (origin) => {
-      if (!origin) return allowed[0] || ''
-      return allowed.includes(origin) ? origin : ''
-    },
-    allowHeaders: ['Authorization', 'Content-Type'],
-    allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    exposeHeaders: ['Content-Length'],
-    maxAge: 86400,
-    credentials: false,
-  })(c, next)
+  const origin = c.req.header('Origin')
+  if (
+    !origin ||
+    !c.env.ALLOWED_ORIGINS.split(',')
+      .map((x) => x.trim())
+      .includes(origin)
+  )
+    return c.text('Origen no permitido', 403)
+  c.header('Access-Control-Allow-Origin', origin)
+  c.header('Vary', 'Origin')
+  c.header('Cache-Control', 'no-store')
+  c.header('Access-Control-Allow-Headers', 'Content-Type')
+  c.header('Access-Control-Allow-Methods', 'POST, OPTIONS')
+  if (c.req.method === 'OPTIONS') return c.body(null, 204)
+  if (!c.env.GEMINI_API_KEY) return c.json({ error: 'Gemini sin configurar.' }, 503)
+  const { success } = await c.env.LIMIT.limit({ key: c.req.header('CF-Connecting-IP') || 'local' })
+  if (!success) return c.json({ error: 'Límite local. Espera un minuto.' }, 429)
+  await next()
 })
-
-app.get('/', (c) => c.json({
-  name: 'Asistente Personal IA API',
-  status: 'ok',
-  version: '1.0.0',
-}))
-
-app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }))
-
-app.use('/api/*', requireAuth)
-app.route('/api/household', householdRoutes)
-app.route('/api/members', membersRoutes)
-app.route('/api/chat', chatRoutes)
-app.route('/api/calendar', calendarRoutes)
-app.route('/api/tasks', tasksRoutes)
-app.route('/api/shopping', shoppingRoutes)
-app.route('/api/inventory', inventoryRoutes)
-app.route('/api/finances', financesRoutes)
-app.route('/api/recurring-expenses', recurringExpensesRoutes)
-app.route('/api/memories', memoriesRoutes)
-app.route('/api/profile', profileRoutes)
-app.route('/api/conversations', conversationsRoutes)
-app.route('/api/dashboard', dashboardRoutes)
-app.route('/api/search', searchRoutes)
-app.route('/api', backupRoutes)
-
-app.notFound((c) => c.json({ error: 'Ruta no encontrada.' }, 404))
-
-app.onError((error, c) => {
-  console.error('Worker request error', {
-    method: c.req.method,
-    pathname: new URL(c.req.url).pathname,
-    name: error instanceof Error ? error.name : typeof error,
-    message: error instanceof Error ? error.message : String(error),
-    stack: error instanceof Error ? error.stack : undefined,
-  })
-
-  if (error instanceof HttpError) {
-    return c.json({ error: error.message, details: error.details }, error.status as 400)
+app.use('*', bodyLimit({ maxSize: 512 * 1024 }))
+const schema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('chat'),
+    model: z.enum(textModels),
+    contents: z
+      .array(z.object({ role: z.enum(['user', 'model']), parts: z.array(z.record(z.string(), z.unknown())) }))
+      .min(1)
+      .max(48),
+  }),
+  z.object({ kind: z.literal('embed'), text: z.string().min(1).max(8000) }),
+  z.object({ kind: z.literal('live'), model: z.enum(liveModels) }),
+])
+app.post('/api/gemini', async (c) => {
+  const parsed = schema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) return c.json({ error: 'Solicitud inválida.' }, 400)
+  const q = parsed.data
+  const systemInstruction = { parts: [{ text: instructions() }] }
+  const [endpoint, body] =
+    q.kind === 'chat'
+      ? [
+          'models/' + q.model + ':generateContent',
+          { contents: q.contents, systemInstruction, tools, generationConfig: { maxOutputTokens: 4096 } },
+        ]
+      : q.kind === 'embed'
+        ? [
+            'models/' + embedding + ':embedContent',
+            { content: { parts: [{ text: q.text }] }, outputDimensionality: 768 },
+          ]
+        : [
+            'auth_tokens',
+            {
+              uses: 1,
+              expireTime: new Date(Date.now() + 1800000).toISOString(),
+              newSessionExpireTime: new Date(Date.now() + 60000).toISOString(),
+              bidiGenerateContentSetup: {
+                model: 'models/' + q.model,
+                generationConfig: { responseModalities: ['AUDIO'] },
+                inputAudioTranscription: {},
+                outputAudioTranscription: {},
+                tools,
+                systemInstruction,
+              },
+            },
+          ]
+  try {
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/' + endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.env.GEMINI_API_KEY },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(45000),
+    })
+    if (!res.ok)
+      return c.json(
+        {
+          error:
+            res.status === 429
+              ? 'Cuota agotada. Cambia de modelo o espera.'
+              : res.status === 403
+                ? 'Revisa los permisos de Gemini.'
+                : 'Gemini rechazó la solicitud (' + res.status + ').',
+          retry: [429, 503, 404].includes(res.status),
+        },
+        res.status === 429 ? 429 : 502,
+      )
+    const result = await res.json<{ name?: string }>()
+    if (q.kind === 'live' && !result.name?.startsWith('auth_tokens/')) throw Error()
+    return c.json(q.kind === 'live' ? { name: result.name } : result)
+  } catch {
+    return c.json({ error: 'No se pudo conectar con Gemini.' }, 502)
   }
-
-  if (error instanceof z.ZodError) {
-    return c.json({
-      error: 'Los datos enviados no son válidos.',
-      details: error.issues,
-    }, 400)
-  }
-
-  return c.json({ error: 'Ocurrió un error interno.' }, 500)
 })
-
 export default app

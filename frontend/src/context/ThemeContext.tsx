@@ -21,6 +21,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('assistant-theme', theme)
   }, [theme])
 
+  useEffect(() => {
+    const change = (event: Event) => setTheme((event as CustomEvent<Theme>).detail)
+    window.addEventListener('bot-theme', change)
+    return () => window.removeEventListener('bot-theme', change)
+  }, [])
+
   const value = useMemo(() => ({
     theme,
     toggleTheme: () => setTheme((current) => current === 'dark' ? 'light' : 'dark'),
