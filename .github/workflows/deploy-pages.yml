@@ -34,7 +34,7 @@ jobs:
         working-directory: frontend
         env:
           VITE_API_URL: ${{ vars.VITE_API_URL || 'https://jarvis.benjamincorrales20.workers.dev' }}
-          VITE_BASE_PATH: ./
+          VITE_BASE_PATH: /Bot/
         run: npm run build --workspaces=false
 
       - name: Add nojekyll marker
@@ -46,4 +46,3 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           publish_branch: gh-pages
           publish_dir: ./frontend/dist
-          cname: elchilometro.online

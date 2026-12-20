@@ -25,7 +25,7 @@
     }
   ],
   "vars": {
-    "ALLOWED_ORIGINS": "https://anymuzzops.github.io,https://elchilometro.online,https://www.elchilometro.online"
+    "ALLOWED_ORIGINS": "https://anymuzzops.github.io"
   },
   "workers_dev": true,
   "preview_urls": false
