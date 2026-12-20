@@ -29,6 +29,7 @@ let context = await launch()
 const errors = []
 const token = 't'.repeat(48)
 let embeds = 0
+let liveFailure = ''
 let audio = false
 const models = []
 async function setup() {
@@ -45,6 +46,8 @@ async function setup() {
     }
     const q = req.postDataJSON()
     if (req.headers().authorization !== 'Bearer ' + token) return r.fulfill({ status: 401, json: {} })
+    if (q.kind === 'live' && liveFailure === 'network') return r.abort()
+    if (q.kind === 'live' && liveFailure === 'token') return r.fulfill({ json: {} })
     if (q.kind === 'live') return r.fulfill({ json: { name: 'auth_tokens/mock' } })
     if (q.kind === 'embed') {
       embeds++
@@ -66,6 +69,7 @@ async function setup() {
     assert.match(ws.url(), /BidiGenerateContentConstrained\?access_token=auth_tokens%2Fmock$/)
     ws.onMessage((data) => {
       const msg = JSON.parse(data)
+      if (msg.setup && liveFailure === 'socket') return ws.close({ code: 1008 })
       if (msg.setup) ws.send('{"setupComplete":{}}')
       if (msg.realtimeInput && !audio) {
         assert.equal(msg.realtimeInput.audio.mimeType, 'audio/pcm;rate=16000')
@@ -114,6 +118,25 @@ try {
     await p.locator('textarea').press('Enter')
     await p.getByText('Tarea guardada').waitFor()
     assert.deepEqual(models, ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.8-flash'])
+    for (const [failure, expected] of [
+      ['worklet', '/Bot/mic.js'],
+      ['network', 'OPTIONS'],
+      ['token', 'Token efímero'],
+      ['socket', '1008'],
+    ]) {
+      liveFailure = failure
+      if (failure === 'worklet') await p.evaluate(() => {
+        const original = Worklet.prototype.addModule
+        Worklet.prototype.addModule = async function () {
+          Worklet.prototype.addModule = original
+          throw new TypeError('Load failed')
+        }
+      })
+      await p.getByText('Hablar').click()
+      await p.getByRole('alert').filter({ hasText: expected }).waitFor()
+      assert.equal(await p.evaluate(() => window.track.readyState), 'ended')
+    }
+    liveFailure = ''
     await p.getByText('Hablar').click()
     await p.getByText('audio recibido').waitFor()
     await p.getByText(/Detener/).click()

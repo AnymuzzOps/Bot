@@ -83,7 +83,12 @@ test('Worker limita origen y modelos, restringe el token y oculta secretos', asy
   const payload = JSON.parse(options.body)
   assert.equal(payload.uses, 1)
   assert.equal(payload.bidiGenerateContentSetup.model, 'models/gemini-4-live')
+  calls.mock.mockImplementation(async () => Response.json({ name: 'invalid' }))
+  assert.match(await (await send(q)).text(), /token Live válido/)
   calls.mock.mockImplementation(async () => new Response('secret', { status: 429 }))
+  const exhausted = await send(q)
+  assert.equal(exhausted.status, 429)
+  assert.match(await exhausted.text(), /Token efímero.*Google HTTP 429/)
   const response = await send({ kind: 'embed', text: 'hola' })
   assert.equal(response.status, 429)
   assert.doesNotMatch(await response.text(), /secret/)
@@ -91,7 +96,7 @@ test('Worker limita origen y modelos, restringe el token y oculta secretos', asy
 
 test('Worker privado, preflight, cuota general y cuota Live', async (t) => {
   const token = 'x'.repeat(40)
-  const origin = 'https://bot.test'
+  const origin = 'https://anymuzzops.github.io'
   const env = {
     ALLOWED_ORIGINS: origin,
     GEMINI_API_KEY: 'dummy',
@@ -114,8 +119,21 @@ test('Worker privado, preflight, cuota general y cuota Live', async (t) => {
       },
       env,
     )
-  const preflight = await worker.request('/api/gemini', { method: 'OPTIONS', headers: { origin } }, env)
+  const preflight = await worker.request(
+    '/api/gemini',
+    {
+      method: 'OPTIONS',
+      headers: {
+        origin,
+        'Access-Control-Request-Headers': 'authorization,content-type',
+        'Access-Control-Request-Method': 'POST',
+      },
+    },
+    env,
+  )
   assert.equal(preflight.status, 204)
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), origin)
+  assert.match(preflight.headers.get('Access-Control-Allow-Methods')!, /POST/)
   assert.match(preflight.headers.get('Access-Control-Allow-Headers')!, /Authorization/)
   const denied = await send()
   assert.equal(denied.status, 401)

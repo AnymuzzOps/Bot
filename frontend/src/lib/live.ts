@@ -1,6 +1,7 @@
 import { request, recordMessage, execute } from './gemini'
 export function live(model: string, ready: () => void, refresh: () => void, ended: (error?: string) => void) {
   let socket: WebSocket | undefined, stream: MediaStream | undefined, ctx: AudioContext | undefined
+  let stage = 'Audio del navegador'
   let stopped = false,
     next = 0,
     input = '',
@@ -57,9 +58,13 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
   }
   async function start() {
     if (!navigator.mediaDevices?.getUserMedia) throw Error('El micrófono requiere HTTPS o localhost.')
-    const audio = (ctx = new AudioContext({ sampleRate: 16000 }))
+    // Resume during the user gesture. Safari may reject capture at a forced sample rate.
+    const audio = (ctx = new AudioContext())
+    if (!audio.audioWorklet || typeof AudioWorkletNode === 'undefined')
+      throw Error('AudioWorklet no disponible. Abre la página HTTPS en Safari o Chrome actualizado.')
     await audio.resume()
     if (stopped) return
+    stage = 'Permiso del micrófono'
     stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     })
@@ -70,12 +75,21 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
     stream
       .getAudioTracks()
       .forEach((track) => track.addEventListener('ended', () => stop('Micrófono desconectado.'), { once: true }))
-    await audio.audioWorklet.addModule(new URL(import.meta.env.BASE_URL + 'mic.js', document.baseURI))
+    const moduleUrl = new URL(import.meta.env.BASE_URL + 'mic.js?v=2', document.baseURI)
+    stage = 'AudioWorklet · ' + moduleUrl.pathname
+    await audio.audioWorklet.addModule(moduleUrl.href)
+    if (audio.state !== 'running') await audio.resume()
     if (stopped) return
+    stage = 'Captura del micrófono'
     const mic = new AudioWorkletNode(audio, 'microphone')
+    mic.onprocessorerror = () => stop('AudioWorklet · Error al procesar el micrófono en mic.js.')
     const source = audio.createMediaStreamSource(stream)
+    stage = 'Jarvis · POST /api/gemini'
     const token = await request({ kind: 'live', model })
     if (stopped) return
+    if (typeof token?.name !== 'string' || !/^auth_tokens\/\S+$/.test(token.name))
+      throw Error('Token efímero de Live ausente o inválido.')
+    stage = 'WebSocket · apertura'
     const ws = (socket = new WebSocket(
       'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained?access_token=' +
         encodeURIComponent(token.name),
@@ -84,17 +98,37 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
     const send = (payload: object) => {
       if (ws.readyState === 1 && !stopped) ws.send(JSON.stringify(payload))
     }
-    timer = window.setTimeout(() => stop('Live no respondió.'), 15000)
-    ws.onopen = () => send({ setup: { model: 'models/' + model } })
-    ws.onclose = () => stop('Live desconectado. Prueba otro modelo o usa texto.')
-    ws.onerror = () => stop('Error de conexión Live.')
+    timer = window.setTimeout(() => stop(stage + ' · Sin respuesta en 15 segundos.'), 15000)
+    ws.onopen = () => {
+      stage = 'Gemini Live · configuración de ' + model
+      send({ setup: { model: 'models/' + model } })
+    }
+    // A connection error is followed by close. Preserve its code and never display the token URL.
+    ws.onclose = ({ code }) => {
+      const hint =
+        code === 1008
+          ? 'Comprueba permisos y token efímero.'
+          : code === 1007
+            ? 'Configuración Live rechazada.'
+            : code === 1006
+              ? 'Conexión interrumpida. Comprueba la red.'
+              : 'Prueba otra sesión o modelo.'
+      stop(stage + ' · WebSocket cerrado (' + code + '). ' + hint)
+    }
     ws.onmessage = async (event) => {
       if (stopped) return
       try {
         const msg = JSON.parse(typeof event.data === 'string' ? event.data : new TextDecoder().decode(event.data))
         if (msg.setupComplete) {
           clearTimeout(timer)
+          stage = 'AudioWorklet · inicio de captura'
+          timer = window.setTimeout(
+            () => stop('AudioWorklet · El micrófono no entregó audio en 8 segundos.'),
+            8000,
+          )
           mic.port.onmessage = ({ data }) => {
+            clearTimeout(timer)
+            stage = 'Gemini Live · ' + model
             if (ws.bufferedAmount < 64000)
               send({
                 realtimeInput: {
@@ -116,7 +150,14 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
           }
           input += c.inputTranscription?.text || ''
           output += c.outputTranscription?.text || ''
-          for (const p of c.modelTurn?.parts || []) if (p.inlineData?.data) play(p.inlineData.data)
+          for (const p of c.modelTurn?.parts || [])
+            if (p.inlineData?.data) {
+              try {
+                play(p.inlineData.data)
+              } catch {
+                return stop('Reproducción · No se pudo reproducir el audio de Gemini.')
+              }
+            }
           if (c.turnComplete) flush()
         }
         for (const id of msg.toolCallCancellation?.ids || []) cancelled.add(id)
@@ -129,12 +170,31 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
           }
           if (functionResponses.length) send({ toolResponse: { functionResponses } })
         }
-        if (msg.error) stop('Gemini Live rechazó la sesión.')
+        if (msg.error)
+          stop(
+            stage +
+              ' · Gemini rechazó la sesión' +
+              (Number.isInteger(msg.error.code) ? ' (' + msg.error.code + ')' : '') +
+              '.',
+          )
       } catch {
-        stop('No se pudo procesar la respuesta de voz.')
+        stop(stage + ' · No se pudo procesar la respuesta de voz.')
       }
     }
   }
-  void start().catch((e) => stop(e.name === 'NotAllowedError' ? 'Permite el acceso al micrófono.' : e.message))
+  void start().catch((error) => {
+    let reason =
+      error.name === 'NotAllowedError'
+        ? 'Permite el acceso en los ajustes del navegador.'
+        : error.name === 'NotFoundError'
+          ? 'No se encontró un micrófono.'
+          : error.name === 'NotReadableError'
+            ? 'Micrófono ocupado o no disponible.'
+            : error.message
+    if (stage.startsWith('AudioWorklet'))
+      reason = 'No se pudo cargar o iniciar mic.js. Comprueba la ruta y el tipo JavaScript.'
+    if (stage.startsWith('WebSocket')) reason = 'No se pudo abrir la conexión segura con Google.'
+    stop(stage + ' · ' + reason)
+  })
   return () => stop()
 }

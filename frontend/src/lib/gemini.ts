@@ -22,14 +22,17 @@ export async function request(body: object) {
     credentials: 'omit',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(50000),
+    signal: AbortSignal.timeout?.(50000),
+  }).catch((error) => {
+    if (error.name === 'TimeoutError') throw Error('Jarvis no respondió en 50 segundos.')
+    throw Error('Sin respuesta HTTP de Jarvis. Comprueba la red y CORS (OPTIONS) para ' + location.origin + '.')
   })
   if (res.status === 401) {
     accessToken = ''
     throw Error('Jarvis requiere un token válido. Introdúcelo en Configuración.')
   }
   const data = await res.json().catch(() => ({ error: 'Respuesta inválida del Worker.' }))
-  if (!res.ok || data.error) throw Object.assign(Error(data.error || 'Error de conexión.'), { retry: data.retry })
+  if (!res.ok || data.error) throw Object.assign(Error('HTTP ' + res.status + ' · ' + (data.error || 'Error de conexión.')), { retry: data.retry })
   return data
 }
 async function embed(text: string) {
