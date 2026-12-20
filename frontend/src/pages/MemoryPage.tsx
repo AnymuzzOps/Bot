@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react'
 import { Brain, Edit3, Plus, Search, Star, Trash2 } from 'lucide-react'
-import { enabled, recall } from '../lib/gemini'
+import { enabled, recall, hasAccessToken } from '../lib/gemini'
 import { api, apiData } from '../lib/api'
 import type { Memory } from '../lib/types'
 import { useToast } from '../context/ToastContext'
@@ -32,6 +32,7 @@ export function MemoryPage() {
   const [matches, setMatches] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const semantic = async () => {
+    if(!hasAccessToken())return showToast('Configura el token de Jarvis para buscar por significado.', 'error')
     setBusy(true)
     try {
       const rows = await recall(search, () => showToast('Usando búsqueda por palabras clave.'))

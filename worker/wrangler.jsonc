@@ -1,19 +1,32 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "asistente-personal-ia-api",
+  "name": "jarvis",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-01",
   "observability": {
     "enabled": true
   },
-  "routes": [
+  "ratelimits": [
     {
-      "pattern": "api.elchilometro.online",
-      "custom_domain": true
+      "name": "LIMIT",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 60,
+        "period": 60
+      }
+    },
+    {
+      "name": "LIVE_LIMIT",
+      "namespace_id": "1002",
+      "simple": {
+        "limit": 5,
+        "period": 60
+      }
     }
   ],
-  "ratelimits": [{"name":"LIMIT","namespace_id":"1001","simple":{"limit":60,"period":60}}],
   "vars": {
-    "ALLOWED_ORIGINS": "http://localhost:5173,https://anymuzzops.github.io,https://elchilometro.online,https://www.elchilometro.online"
-  }
+    "ALLOWED_ORIGINS": "https://anymuzzops.github.io,https://elchilometro.online,https://www.elchilometro.online"
+  },
+  "workers_dev": true,
+  "preview_urls": false
 }

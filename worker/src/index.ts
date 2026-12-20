@@ -1,15 +1,24 @@
+import { bearerAuth } from 'hono/bearer-auth'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import { embedding, textModels, liveModels, tools, instructions } from './models'
 
-type Env = { GEMINI_API_KEY: string; ALLOWED_ORIGINS: string; LIMIT: RateLimit }
+type Env = {
+  GEMINI_API_KEY: string
+  ALLOWED_ORIGINS: string
+  LIMIT: RateLimit
+  LIVE_LIMIT: RateLimit
+  JARVIS_ACCESS_TOKEN?: string
+}
 const app = new Hono<{ Bindings: Env }>()
 app.use('*', async (c, next) => {
+  if (c.req.path !== '/api/gemini') return c.notFound()
   const origin = c.req.header('Origin')
   if (
     !origin ||
-    !c.env.ALLOWED_ORIGINS.split(',')
+    !(c.env.ALLOWED_ORIGINS || '')
+      .split(',')
       .map((x) => x.trim())
       .includes(origin)
   )
@@ -17,13 +26,23 @@ app.use('*', async (c, next) => {
   c.header('Access-Control-Allow-Origin', origin)
   c.header('Vary', 'Origin')
   c.header('Cache-Control', 'no-store')
-  c.header('Access-Control-Allow-Headers', 'Content-Type')
+  c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   c.header('Access-Control-Allow-Methods', 'POST, OPTIONS')
   if (c.req.method === 'OPTIONS') return c.body(null, 204)
+  if (c.req.method !== 'POST') return c.json({ error: 'Método no permitido.' }, 405)
   if (!c.env.GEMINI_API_KEY) return c.json({ error: 'Gemini sin configurar.' }, 503)
   const { success } = await c.env.LIMIT.limit({ key: c.req.header('CF-Connecting-IP') || 'local' })
-  if (!success) return c.json({ error: 'Límite local. Espera un minuto.' }, 429)
-  await next()
+  if (!success) return c.json({ error: 'Límite local. Espera un minuto.' }, 429, { 'Retry-After': '60' })
+  const token = c.env.JARVIS_ACCESS_TOKEN
+  if (
+    !token ||
+    !/^[a-zA-Z0-9_-]{32,}$/.test(token) ||
+    token === c.env.GEMINI_API_KEY ||
+    token.startsWith('AIza')
+  ) {
+    return c.json({ error: 'Revisa la configuración de Jarvis.' }, 503)
+  }
+  return bearerAuth<{ Bindings: Env }>({ token })(c, next)
 })
 app.use('*', bodyLimit({ maxSize: 512 * 1024 }))
 const schema = z.discriminatedUnion('kind', [
@@ -42,6 +61,11 @@ app.post('/api/gemini', async (c) => {
   const parsed = schema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'Solicitud inválida.' }, 400)
   const q = parsed.data
+  if (q.kind === 'live') {
+    const { success } = await c.env.LIVE_LIMIT.limit({ key: c.req.header('CF-Connecting-IP') || 'local' })
+    if (!success)
+      return c.json({ error: 'Límite de sesiones de voz. Espera un minuto.' }, 429, { 'Retry-After': '60' })
+  }
   const systemInstruction = { parts: [{ text: instructions() }] }
   const [endpoint, body] =
     q.kind === 'chat'
@@ -73,6 +97,7 @@ app.post('/api/gemini', async (c) => {
   try {
     const res = await fetch('https://generativelanguage.googleapis.com/v1beta/' + endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.env.GEMINI_API_KEY },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(45000),
@@ -92,7 +117,10 @@ app.post('/api/gemini', async (c) => {
       )
     const result = await res.json<{ name?: string }>()
     if (q.kind === 'live' && !result.name?.startsWith('auth_tokens/')) throw Error()
-    return c.json(q.kind === 'live' ? { name: result.name } : result)
+    if (q.kind === 'live') return c.json({ name: result.name })
+    const data = result as { candidates?: unknown[]; embedding?: { values?: number[] } }
+    if (q.kind === 'embed') return c.json({ embedding: { values: data.embedding?.values } })
+    return c.json({ candidates: data.candidates })
   } catch {
     return c.json({ error: 'No se pudo conectar con Gemini.' }, 502)
   }

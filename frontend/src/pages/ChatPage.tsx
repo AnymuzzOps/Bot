@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
 import { live } from '../lib/live'
-import { chat, enabled } from '../lib/gemini'
+import { chat, enabled, hasAccessToken } from '../lib/gemini'
 import { textModels, liveModels } from '../../../worker/src/models'
 import { Mic, Square, Bot, Send, Sparkles, Trash2, UserRound } from 'lucide-react'
 import { api, apiData } from '../lib/api'
@@ -33,6 +33,7 @@ export function ChatPage() {
   const active = useRef(true)
   const toggle = () => {
     if (stop.current) return stop.current()
+    if(!hasAccessToken())return showToast('Jarvis requiere un token válido. Introdúcelo en Configuración.', 'error')
     setStatus('Conectando…')
     stop.current = live(
       voice,

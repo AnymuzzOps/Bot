@@ -1,6 +1,6 @@
 # API de Gemini
 
-El Worker recibe POST /api/gemini con Content-Type application/json y un origen permitido. El cuerpo tiene un límite de 512 KiB. Las operaciones locales en frontend/src/lib/api.ts se ejecutan en el navegador.
+El Worker exige Authorization Bearer con JARVIS_ACCESS_TOKEN y recibe POST /api/gemini con Content-Type application/json y un origen permitido. El cuerpo tiene un límite de 512 KiB. Las operaciones locales en frontend/src/lib/api.ts se ejecutan en el navegador.
 
 | kind | Entrada adicional | Respuesta |
 | --- | --- | --- |
