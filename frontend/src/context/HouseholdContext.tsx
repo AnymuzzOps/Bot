@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { apiData } from '../lib/api'
-import { useAuth } from './AuthContext'
 import type { HouseholdMe } from '../lib/types'
 
 type HouseholdContextValue = {
@@ -14,18 +13,12 @@ type HouseholdContextValue = {
 const HouseholdContext = createContext<HouseholdContextValue | undefined>(undefined)
 
 export function HouseholdProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth()
   const [state, setState] = useState<HouseholdMe | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = async () => {
-    if (!user) {
-      setState(null)
-      setError(null)
-      return
-    }
-    setLoading(true)
+    if (!state) setLoading(true)
     try {
       setState(await apiData<HouseholdMe>('/api/household/me'))
       setError(null)
@@ -39,7 +32,12 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void refresh()
-  }, [user?.id])
+    const update = () => {
+      void apiData<HouseholdMe>('/api/household/me').then(setState).catch(() => setError('No se pudo actualizar el perfil.'))
+    }
+    window.addEventListener('bot-profile', update)
+    return () => window.removeEventListener('bot-profile', update)
+  }, [])
 
   const value = useMemo<HouseholdContextValue>(() => ({
     household: state?.household || null,

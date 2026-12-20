@@ -6,7 +6,6 @@ import {
   CircleDollarSign,
   Command,
   LayoutDashboard,
-  LogOut,
   Menu,
   Moon,
   PackageOpen,
@@ -21,7 +20,6 @@ import {
 } from 'lucide-react'
 import type { SearchResult, View } from '../lib/types'
 import { apiData } from '../lib/api'
-import { useAuth } from '../context/AuthContext'
 import { useTheme } from '../context/ThemeContext'
 import { Modal } from './Modal'
 import { useHousehold } from '../context/HouseholdContext'
@@ -59,7 +57,6 @@ export function Layout({
   onViewChange: (view: View) => void
   children: React.ReactNode
 }) {
-  const { user, signOut } = useAuth()
   const { member, household } = useHousehold()
   const { theme, toggleTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -133,10 +130,9 @@ export function Layout({
         </nav>
         <div className="sidebar-footer">
           <div className="user-chip">
-            <div className="avatar">{(user?.email || 'U').slice(0, 1).toUpperCase()}</div>
-            <div><strong>{user?.user_metadata?.full_name || 'Mi cuenta'}</strong><span>{user?.email}</span></div>
+            <div className="avatar">{(member?.name || "U").slice(0, 1).toUpperCase()}</div>
+            <div><strong>{member?.name || 'Mi cuenta'}</strong><span>En este dispositivo</span></div>
           </div>
-          <button className="nav-item" onClick={() => signOut()}><LogOut size={20} /><span>Cerrar sesión</span></button>
         </div>
       </aside>
 

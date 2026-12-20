@@ -8,7 +8,6 @@ import { useTheme } from '../context/ThemeContext'
 import { Loading } from '../components/Loading'
 
 export function SettingsPage() {
-  const [profile, setProfile] = useState<Profile | null>(null)
   const [form, setForm] = useState({ full_name: '', timezone: 'America/Santiago', currency: 'CLP' })
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -20,7 +19,6 @@ export function SettingsPage() {
   useEffect(() => {
     apiData<Profile>('/api/profile')
       .then((data) => {
-        setProfile(data)
         setForm({ full_name: data.full_name || '', timezone: 'America/Santiago', currency: data.currency })
       })
       .catch((caught) => showToast(caught instanceof Error ? caught.message : 'No fue posible cargar el perfil.', 'error'))
@@ -30,8 +28,8 @@ export function SettingsPage() {
   const save = async (event: FormEvent) => {
     event.preventDefault(); setSaving(true)
     try {
-      const updated = await apiData<Profile>('/api/profile', { method: 'PATCH', body: { ...form, timezone: 'America/Santiago' } })
-      setProfile(updated); showToast('Perfil actualizado.')
+      await apiData<Profile>('/api/profile', { method: 'PATCH', body: { ...form, timezone: 'America/Santiago' } })
+      showToast('Perfil actualizado.')
     } catch (caught) { showToast(caught instanceof Error ? caught.message : 'No fue posible guardar.', 'error') }
     finally { setSaving(false) }
   }
@@ -55,9 +53,12 @@ export function SettingsPage() {
     if (!file) return
     try {
       const parsed = JSON.parse(await file.text())
+      if (importMode === "replace" && !confirm("¿Reemplazar todo el perfil, historial y datos locales con esta copia?")) return
       const data = parsed.data || parsed
       await api('/api/import', { method: 'POST', body: { mode: importMode, data } })
-      showToast('Respaldo importado. Recarga las secciones para ver los cambios.')
+      const profile = await apiData<Profile>('/api/profile')
+      setForm({ full_name: profile.full_name || '', timezone: profile.timezone, currency: profile.currency })
+      showToast('Respaldo importado.')
     } catch (caught) { showToast(caught instanceof Error ? caught.message : 'El archivo no es un respaldo válido.', 'error') }
     finally { event.target.value = '' }
   }
@@ -73,7 +74,7 @@ export function SettingsPage() {
           <div className="settings-section-title"><UserRound size={21} /><div><h3>Perfil</h3><p>Datos usados para personalizar el asistente.</p></div></div>
           <form className="form-grid" onSubmit={save}>
             <label className="field full-span"><span>Nombre</span><input value={form.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} /></label>
-            <label className="field full-span"><span>Correo</span><input value={profile?.email || ''} disabled /></label>
+            <label className="field full-span"><span>Almacenamiento</span><input value="Local en este navegador" disabled /></label>
             <label className="field"><span>Zona horaria</span><select value="America/Santiago" disabled><option value="America/Santiago">Chile continental (America/Santiago)</option></select></label>
             <label className="field"><span>Moneda</span><select value={form.currency} onChange={(event) => setForm({ ...form, currency: event.target.value })}><option value="CLP">CLP</option><option value="USD">USD</option><option value="EUR">EUR</option><option value="ARS">ARS</option><option value="BRL">BRL</option></select></label>
             <div className="form-actions full-span"><button className="button primary" disabled={saving}><Save size={17} /> {saving ? 'Guardando…' : 'Guardar perfil'}</button></div>
@@ -91,7 +92,7 @@ export function SettingsPage() {
             <button className="button primary" onClick={() => void exportBackup()}><Download size={18} /> Exportar JSON</button>
             <div className="import-control"><select value={importMode} onChange={(event) => setImportMode(event.target.value as typeof importMode)}><option value="merge">Combinar con datos actuales</option><option value="replace">Reemplazar datos actuales</option></select><button className="button ghost" onClick={() => fileRef.current?.click()}><Upload size={18} /> Importar respaldo</button><input ref={fileRef} type="file" accept="application/json" hidden onChange={(event) => void importBackup(event)} /></div>
           </div>
-          {importMode === 'replace' && <div className="form-alert error">El modo reemplazar elimina primero los datos actuales de tareas, compras, inventario, finanzas, memoria y conversación.</div>}
+          {importMode === 'replace' && <div className="form-alert error">Reemplazar sustituye todos los datos locales, incluidos perfil, turnos, suscripciones e historial.</div>}
         </article>
       </section>
     </div>

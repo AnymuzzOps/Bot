@@ -184,7 +184,7 @@ export function CalendarPage() {
   return (
     <div className="page-stack calendar-page">
       <section className="page-heading">
-        <div><span className="eyebrow"><CalendarDays size={15} /> Horario laboral</span><h2>Calendario</h2><p>Configura turnos, días libres y notas compartidas por hogar.</p></div>
+        <div><span className="eyebrow"><CalendarDays size={15} /> Horario laboral</span><h2>Calendario</h2><p>Configura turnos, días libres y notas locales.</p></div>
         <div className="calendar-actions"><button className="button ghost" onClick={goToday}>Hoy</button><button className="button primary" onClick={() => openCreate(today)}><Plus size={18} /> Nuevo turno</button></div>
       </section>
 

@@ -1,62 +1,13 @@
-# API
+# API de Gemini
 
-Todas las rutas `/api/*` exigen un JWT válido de Supabase en el encabezado `Authorization`.
+El Worker recibe POST /api/gemini con Content-Type application/json y un origen permitido. El cuerpo tiene un límite de 512 KiB. Las operaciones locales en frontend/src/lib/api.ts se ejecutan en el navegador.
 
-## Chat y panel
+| kind | Entrada adicional | Respuesta |
+| --- | --- | --- |
+| chat | model y contents de generateContent | candidates con texto o functionCall |
+| embed | text | embedding.values de 768 dimensiones |
+| live | model | name del token efímero |
 
-- `POST /api/chat` — body `{ "message": "..." }`
-- `GET /api/conversations?limit=100`
-- `DELETE /api/conversations`
-- `GET /api/dashboard`
-- `GET /api/search?q=texto`
+El Worker fija el destino v1beta, el modelo de embeddings, la instrucción del sistema y la declaración gestionar. Los modelos autorizados se encuentran en worker/src/models.ts. El cliente devuelve las partes originales del modelo junto con functionResponse para conservar las firmas de razonamiento.
 
-## Tareas
-
-- `GET /api/tasks`
-- `POST /api/tasks`
-- `PATCH /api/tasks/:id`
-- `DELETE /api/tasks/:id`
-
-Filtros: `status`, `priority`, `q`, `limit`.
-
-## Compras
-
-- `GET /api/shopping`
-- `POST /api/shopping`
-- `PATCH /api/shopping/:id`
-- `DELETE /api/shopping/:id`
-
-Filtros: `purchased`, `q`, `limit`.
-
-## Inventario
-
-- `GET /api/inventory`
-- `POST /api/inventory`
-- `PATCH /api/inventory/:id`
-- `DELETE /api/inventory/:id`
-
-Filtros: `location`, `q`, `expiring_days`, `limit`.
-
-## Finanzas
-
-- `GET /api/finances`
-- `GET /api/finances/summary?month=YYYY-MM`
-- `POST /api/finances`
-- `PATCH /api/finances/:id`
-- `DELETE /api/finances/:id`
-
-Filtros: `type`, `month`, `q`, `limit`.
-
-## Memoria y perfil
-
-- `GET /api/memories`
-- `POST /api/memories`
-- `PATCH /api/memories/:id`
-- `DELETE /api/memories/:id`
-- `GET /api/profile`
-- `PATCH /api/profile`
-
-## Respaldo
-
-- `GET /api/export`
-- `POST /api/import` — body `{ "mode": "merge|replace", "data": { ... } }`
+En texto se intenta una alternativa una vez ante 429, 503 o 404 de Google antes de ejecutar herramientas. Tras una escritura se evita repetir automáticamente la petición. En Live el usuario puede cambiar de modelo al terminar la sesión. Ante errores de embeddings se usa búsqueda local.
