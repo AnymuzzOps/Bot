@@ -31,12 +31,40 @@ const token = 't'.repeat(48)
 let embeds = 0
 let liveFailure = ''
 let audio = false
+let liveSocket
+let frames = 0
+const toolReplies = []
+const modalMessages = []
+const dialogs = []
+function say(text, id, name, args) {
+  liveSocket.send(JSON.stringify({ serverContent: { inputTranscription: { text, finished: true } } }))
+  liveSocket.send(JSON.stringify({ toolCall: { functionCalls: [{ id, name, args }] } }))
+}
+async function reply(id, text) {
+  for (let i = 0; i < 100 && !toolReplies.some((r) => r.id === id); i++)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  const response = toolReplies.find((r) => r.id === id)
+  assert.ok(response, id)
+  liveSocket.send(
+    JSON.stringify({
+      serverContent: {
+        outputTranscription: { text },
+        modelTurn: { parts: [{ inlineData: { data: 'AAAAAA==' } }] },
+        turnComplete: true,
+      },
+    }),
+  )
+  return response.response
+}
 const models = []
 async function setup() {
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
   page.on('pageerror', (e) => errors.push(e.message))
-  page.on('dialog', (d) => d.accept())
+  page.on('dialog', (d) => {
+    dialogs.push(d.message())
+    return d.accept()
+  })
   await page.route('**/*', async (r) => {
     const req = r.request()
     if (req.url().startsWith(root)) return r.continue()
@@ -71,11 +99,15 @@ async function setup() {
   })
   await page.routeWebSocket(/.*/, (ws) => {
     assert.match(ws.url(), /BidiGenerateContentConstrained\?access_token=auth_tokens%2Fmock$/)
+    liveSocket = ws
     ws.onMessage((data) => {
       const msg = JSON.parse(data)
       if (msg.setup && liveFailure === 'socket') return ws.close({ code: 1008 })
       if (msg.setup) ws.send('{"setupComplete":{}}')
-      if (msg.realtimeInput && !audio) {
+      if (msg.realtimeInput?.audio) frames++
+      if (msg.toolResponse) toolReplies.push(...msg.toolResponse.functionResponses)
+      if (msg.realtimeInput?.text) modalMessages.push(msg.realtimeInput.text)
+      if (msg.realtimeInput?.audio && !audio) {
         assert.equal(msg.realtimeInput.audio.mimeType, 'audio/pcm;rate=16000')
         assert.equal(Buffer.from(msg.realtimeInput.audio.data, 'base64').length, 3200)
         audio = true
@@ -120,7 +152,7 @@ try {
     await p.getByText('Probar conexión con Gemini').click()
     await p.getByText(/Texto · gemini-3.5-flash-lite respondió/).waitFor()
     await p.getByText(/Live · gemini-4-live emitió/).waitFor()
-    assert.equal(await p.evaluate(()=>window.track),undefined)
+    assert.equal(await p.evaluate(() => window.track), undefined)
     await go('chat')
     await p.locator('textarea').fill('prueba')
     await p.locator('textarea').press('Enter')
@@ -133,13 +165,14 @@ try {
       ['socket', '1008'],
     ]) {
       liveFailure = failure
-      if (failure === 'worklet') await p.evaluate(() => {
-        const original = Worklet.prototype.addModule
-        Worklet.prototype.addModule = async function () {
-          Worklet.prototype.addModule = original
-          throw new TypeError('Load failed')
-        }
-      })
+      if (failure === 'worklet')
+        await p.evaluate(() => {
+          const original = Worklet.prototype.addModule
+          Worklet.prototype.addModule = async function () {
+            Worklet.prototype.addModule = original
+            throw new TypeError('Load failed')
+          }
+        })
       await p.getByText('Hablar').click()
       await p.getByRole('alert').filter({ hasText: expected }).waitFor()
       assert.equal(await p.evaluate(() => window.track.readyState), 'ended')
@@ -147,6 +180,47 @@ try {
     liveFailure = ''
     await p.getByText('Hablar').click()
     await p.getByText('audio recibido').waitFor()
+    const socket = liveSocket
+    const dialogCount = dialogs.length
+    say('Soy Ana', 'profile', 'perfil_voz', { nombre: 'Ana' })
+    await reply('profile', 'Hola Ana')
+    await p.getByText('Perfil de voz · Ana').waitFor()
+    say('Agrega pan a la lista de compras', 'add', 'gestionar', {
+      seccion: 'shopping',
+      accion: 'crear',
+      datos: '{"name":"Pan"}',
+    })
+    assert.match((await reply('add', 'Agregué pan.')).result.mensaje, /realizada/)
+    await p.getByText('Agregué pan.').waitFor()
+    say('Qué falta comprar', 'list', 'gestionar', { seccion: 'shopping', accion: 'listar' })
+    const [pan] = (await reply('list', 'Pan')).result
+    const remove = { seccion: 'shopping', accion: 'eliminar', id: pan.id }
+    say('Elimina el pan', 'delete', 'gestionar', remove)
+    assert.ok((await reply('delete', '¿Confirmas eliminar pan?')).result.pendiente)
+    const modal = p.getByRole('dialog')
+    await modal.waitFor()
+    assert.doesNotMatch(await modal.innerText(), /[{}]|created_at|updated_at/)
+    const count = frames
+    await p.waitForTimeout(420)
+    assert.ok(frames > count)
+    say('Confirmo', 'yes', 'resolver_voz', { aceptar: true })
+    assert.match((await reply('yes', 'Eliminé pan.')).mensaje, /realizada/)
+    await modal.waitFor({ state: 'hidden' })
+    say('Qué queda', 'empty', 'gestionar', { seccion: 'shopping', accion: 'listar' })
+    assert.deepEqual((await reply('empty', 'Lista vacía.')).result, [])
+    say('Anota un gasto de 20', 'expense', 'gestionar', {
+      seccion: 'finances',
+      accion: 'crear',
+      datos: '{"type":"expense","amount":20}',
+    })
+    await reply('expense', '¿Registro el gasto?')
+    await modal.getByText('Cancelar', { exact: true }).click()
+    await modal.waitFor({ state: 'hidden' })
+    await p.waitForTimeout(100)
+    assert.match(modalMessages[0], /cancelada/)
+    assert.equal(dialogs.length, dialogCount)
+    assert.equal(socket, liveSocket)
+    assert.equal(await p.evaluate(() => window.track.readyState), 'live')
     await p.getByText(/Detener/).click()
     assert.equal(await p.evaluate(() => window.track.readyState), 'ended')
   }

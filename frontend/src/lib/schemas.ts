@@ -133,5 +133,9 @@ export const schemas = {
   'recurring-expenses': recurringExpenseCreateSchema,
   memories: memoryCreateSchema,
   calendar: shiftCreateSchema,
-  conversations: z.object({ role: z.enum(['user', 'assistant']), content: z.string().trim().min(1).max(100000) }),
+  conversations: z.object({
+    metadata: z.object({ speaker: z.string().max(60).optional() }).optional(),
+    role: z.enum(['user', 'assistant']),
+    content: z.string().trim().min(1).max(100000),
+  }),
 }

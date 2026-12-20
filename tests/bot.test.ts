@@ -83,6 +83,12 @@ test('Worker limita origen y modelos, restringe el token y oculta secretos', asy
   const payload = JSON.parse(options.body)
   assert.equal(payload.uses, 1)
   assert.equal(payload.bidiGenerateContentSetup.model, 'models/gemini-4-live')
+  const declarations = payload.bidiGenerateContentSetup.tools[0].functionDeclarations
+  assert.deepEqual(
+    declarations.map((fn: { name: string }) => fn.name),
+    ['gestionar', 'resolver_voz', 'perfil_voz'],
+  )
+  assert.ok(declarations.every((fn: { behavior: string }) => fn.behavior === 'BLOCKING'))
   calls.mock.mockImplementation(async () => Response.json({ name: 'invalid' }))
   assert.match(await (await send(q)).text(), /token Live válido/)
   calls.mock.mockImplementation(async () => new Response('secret', { status: 429 }))

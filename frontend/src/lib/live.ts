@@ -1,5 +1,13 @@
-import { request, recordMessage, execute } from './gemini'
-export function live(model: string, ready: () => void, refresh: () => void, ended: (error?: string) => void) {
+import { voiceActions, type Proposal } from './voiceActions'
+import { request, recordMessage } from './gemini'
+export function live(
+  model: string,
+  ready: () => void,
+  refresh: () => void,
+  ended: (error?: string) => void,
+  show: (p: Proposal | null) => void,
+  select: (name: string) => void,
+) {
   let socket: WebSocket | undefined, stream: MediaStream | undefined, ctx: AudioContext | undefined
   let stage = 'Audio del navegador'
   let stopped = false,
@@ -8,13 +16,32 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
     output = '',
     timer: number | undefined
   const playing = new Set<AudioBufferSourceNode>()
-  const cancelled = new Set<string>()
+  const send = (payload: object) => {
+    if (socket?.readyState === 1 && !stopped) socket.send(JSON.stringify(payload))
+  }
+  const actions = voiceActions(show, select, (text) =>
+    send({
+      realtimeInput: {
+        text: 'Resultado de la decisión en pantalla. Comunícalo oralmente sin repetir la operación. ' + text,
+      },
+    }),
+  )
+  let tools = Promise.resolve()
+  let turn = 0
+  const resume = () => {
+    if (!stopped && ctx && ctx.state !== 'running' && ctx.state !== 'closed' && !document.hidden)
+      void ctx.resume().catch(() => stop('Toca Hablar para reactivar el audio.'))
+  }
+  document.addEventListener('visibilitychange', resume)
+  document.addEventListener('pointerdown', resume)
+
   function flush() {
+    turn++
     const user = input.trim(),
       assistant = output.trim()
     input = output = ''
     const writes = []
-    if (user) writes.push(recordMessage('user', user))
+    if (user) writes.push(recordMessage('user', user, actions.speaker))
     if (assistant) writes.push(recordMessage('assistant', assistant))
     if (writes.length)
       void Promise.all(writes)
@@ -29,6 +56,9 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
   function stop(error?: string) {
     if (stopped) return
     stopped = true
+    actions.close()
+    document.removeEventListener('visibilitychange', resume)
+    document.removeEventListener('pointerdown', resume)
     clearTimeout(timer)
     window.removeEventListener('pagehide', closePage)
     stream?.getTracks().forEach((t) => t.stop())
@@ -95,9 +125,6 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
         encodeURIComponent(token.name),
     ))
     ws.binaryType = 'arraybuffer'
-    const send = (payload: object) => {
-      if (ws.readyState === 1 && !stopped) ws.send(JSON.stringify(payload))
-    }
     timer = window.setTimeout(() => stop(stage + ' · Sin respuesta en 15 segundos.'), 15000)
     ws.onopen = () => {
       stage = 'Gemini Live · configuración de ' + model
@@ -158,17 +185,43 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
                 return stop('Reproducción · No se pudo reproducir el audio de Gemini.')
               }
             }
-          if (c.turnComplete) flush()
-        }
-        for (const id of msg.toolCallCancellation?.ids || []) cancelled.add(id)
-        if (msg.toolCall) {
-          const functionResponses = []
-          for (const call of msg.toolCall.functionCalls) {
-            const active = () => !stopped && !cancelled.has(call.id)
-            const result = await execute(call, active)
-            if (active()) functionResponses.push(result)
+          if (c.turnComplete) {
+            actions.turnComplete()
+            flush()
           }
-          if (functionResponses.length) send({ toolResponse: { functionResponses } })
+        }
+        for (const id of msg.toolCallCancellation?.ids || []) actions.cancel(id)
+        if (msg.toolCall) {
+          const requestTurn = turn
+          const initialInput = input
+          // Serialize writes only. Audio and cancellations continue while IndexedDB is busy.
+          tools = tools
+            .then(async () => {
+              // Audio transcription is delivered independently from tool calls.
+              // Allow late words in this turn, never borrow approval from the next one.
+              if (
+                !initialInput ||
+                msg.toolCall.functionCalls.some((call: { name: string }) => call.name === 'resolver_voz')
+              )
+                await new Promise((resolve) => setTimeout(resolve, 250))
+              const transcript = turn === requestTurn ? input : initialInput
+              const responses = []
+              for (const call of msg.toolCall.functionCalls) {
+                try {
+                  const response = await actions.run(call, transcript)
+                  if (response) responses.push(response)
+                } catch {
+                  responses.push({
+                    id: call.id,
+                    name: call.name,
+                    response: { error: 'No se pudo completar la operación. No la repitas.' },
+                  })
+                }
+              }
+              const functionResponses = responses.filter((r) => r.id && actions.valid(r.id))
+              if (functionResponses.length) send({ toolResponse: { functionResponses } })
+            })
+            .catch(() => stop('No se pudo enviar el resultado a Gemini Live.'))
         }
         if (msg.error)
           stop(
