@@ -28,12 +28,14 @@ export function ChatPage() {
 
   const [model, setModel] = useState(localStorage.getItem('bot.text') || textModels[0])
   const [voice, setVoice] = useState(localStorage.getItem('bot.voice') || liveModels[0])
+  const [voiceError, setVoiceError] = useState('')
   const [status, setStatus] = useState('')
   const stop = useRef<(() => void) | null>(null)
   const active = useRef(true)
   const toggle = () => {
     if (stop.current) return stop.current()
     if(!hasAccessToken())return showToast('Jarvis requiere un token válido. Introdúcelo en Configuración.', 'error')
+    setVoiceError('')
     setStatus('Conectando…')
     stop.current = live(
       voice,
@@ -42,7 +44,7 @@ export function ChatPage() {
       (error) => {
         stop.current = null
         setStatus('')
-        if (error) showToast(error, 'error')
+        if (error) setVoiceError(error)
       },
     )
   }
@@ -158,6 +160,7 @@ export function ChatPage() {
           ) : (
             <strong>Modo local · Historial</strong>
           )}
+          {voiceError && <p role="alert" style={{flexBasis: '100%'}}>{voiceError}</p>}
           <button className="button ghost" disabled={!!status || sending} onClick={clear}>
             <Trash2 size={17} /> Limpiar
           </button>

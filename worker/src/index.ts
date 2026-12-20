@@ -26,7 +26,10 @@ app.use('*', async (c, next) => {
   c.header('Access-Control-Allow-Origin', origin)
   c.header('Vary', 'Origin')
   c.header('Cache-Control', 'no-store')
-  c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  c.header(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Authorization, Accept, Accept-Language, Content-Language',
+  )
   c.header('Access-Control-Allow-Methods', 'POST, OPTIONS')
   if (c.req.method === 'OPTIONS') return c.body(null, 204)
   if (c.req.method !== 'POST') return c.json({ error: 'Método no permitido.' }, 405)
@@ -102,6 +105,22 @@ app.post('/api/gemini', async (c) => {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(45000),
     })
+    if (!res.ok && q.kind === 'live') {
+      const hint =
+        res.status === 429
+          ? 'Cuota de Google agotada.'
+          : res.status === 403 || res.status === 401
+            ? 'Comprueba los permisos de la clave de Gemini.'
+            : res.status === 404
+              ? 'Comprueba la disponibilidad del modelo y de auth_tokens.'
+              : res.status === 400
+                ? 'Google rechazó la clave o la configuración de Live.'
+                : 'Google no pudo emitir el token.'
+      return c.json(
+        { error: 'Token efímero · ' + q.model + ' · Google HTTP ' + res.status + '. ' + hint },
+        res.status === 429 ? 429 : 502,
+      )
+    }
     if (!res.ok)
       return c.json(
         {
@@ -116,12 +135,20 @@ app.post('/api/gemini', async (c) => {
         res.status === 429 ? 429 : 502,
       )
     const result = await res.json<{ name?: string }>()
-    if (q.kind === 'live' && !result.name?.startsWith('auth_tokens/')) throw Error()
+    if (q.kind === 'live' && (typeof result?.name !== 'string' || !/^auth_tokens\/\S+$/.test(result.name)))
+      return c.json({ error: 'Token efímero · Google no devolvió un token Live válido.' }, 502)
     if (q.kind === 'live') return c.json({ name: result.name })
     const data = result as { candidates?: unknown[]; embedding?: { values?: number[] } }
     if (q.kind === 'embed') return c.json({ embedding: { values: data.embedding?.values } })
     return c.json({ candidates: data.candidates })
-  } catch {
+  } catch (error) {
+    if (q.kind === 'live') {
+      const reason =
+        error instanceof Error && error.name === 'TimeoutError'
+          ? 'Tiempo de espera agotado.'
+          : 'Sin respuesta válida de Google.'
+      return c.json({ error: 'Token efímero · POST /v1beta/auth_tokens · ' + reason }, 502)
+    }
     return c.json({ error: 'No se pudo conectar con Gemini.' }, 502)
   }
 })
