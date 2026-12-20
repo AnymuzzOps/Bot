@@ -17,7 +17,10 @@ function database() {
   return (connection ??= new Promise((resolve, reject) => {
     const req = indexedDB.open('bot-local', 1)
     req.onupgradeneeded = () => req.result.createObjectStore('data')
-    req.onerror = () => reject(req.error)
+    req.onerror = () => {
+      connection = undefined
+      reject(req.error)
+    }
     req.onsuccess = () => resolve(req.result)
   }))
 }
@@ -46,8 +49,10 @@ async function transaction(write: boolean, fn: (state: State, store: IDBObjectSt
 const meta = z.object({ id: z.uuid(), created_at: z.iso.datetime(), updated_at: z.iso.datetime() })
 function validate(section: Section, raw: Record<string, unknown>): Row {
   const data = schemas[section].parse(raw)
-  if ('shift_type' in data && data.shift_type === 'day_off') {
-    data.is_day_off = true
+  if ('shift_type' in data) {
+    data.is_day_off = data.shift_type === 'day_off'
+  }
+  if ('shift_type' in data && data.is_day_off) {
     data.start_time = data.end_time = null
   }
   if ('start_time' in data && data.start_time && data.end_time && data.start_time >= data.end_time)
@@ -167,8 +172,11 @@ function read(state: State, key: string, sub: string, params: URLSearchParams) {
   if (Object.hasOwn(schemas, key)) return t[key as Section]
   throw Error('Sección inválida.')
 }
-type Options = { method?: string; body?: any }
-export async function apiData<T>(path: string, { method = 'GET', body }: Options = {}): Promise<T> {
+type Options = { method?: string; body?: any; expectedUpdate?: string }
+export async function apiData<T>(
+  path: string,
+  { method = 'GET', body, expectedUpdate }: Options = {},
+): Promise<T> {
   const url = new URL(path, 'https://local')
   const [, , key, id] = url.pathname.split('/')
   const result = await transaction(method !== 'GET', (state, store) => {
@@ -186,6 +194,8 @@ export async function apiData<T>(path: string, { method = 'GET', body }: Options
     if (section === 'conversations' && method === 'DELETE' && !id) return rows.splice(0)
     const index = rows.findIndex((r) => r.id === id)
     if (method !== 'POST' && index < 0) throw Error('Registro inexistente.')
+    if (expectedUpdate && rows[index]?.updated_at !== expectedUpdate)
+      throw Error('El registro cambió. Consulta su estado antes de continuar.')
     if (method === 'DELETE') return rows.splice(index, 1)[0]
     const now = new Date().toISOString()
     const old = method === 'PATCH' ? rows[index] : null

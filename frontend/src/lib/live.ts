@@ -29,6 +29,7 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
     if (stopped) return
     stopped = true
     clearTimeout(timer)
+    window.removeEventListener('pagehide', closePage)
     stream?.getTracks().forEach((t) => t.stop())
     socket?.close()
     interrupt()
@@ -36,6 +37,8 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
     flush()
     ended(error)
   }
+  const closePage = () => stop()
+  window.addEventListener('pagehide', closePage)
   function play(data: string) {
     const pcm = new Int16Array(Uint8Array.from(atob(data), (x) => x.charCodeAt(0)).buffer)
     const audio = ctx!.createBuffer(1, pcm.length, 24000)
@@ -64,6 +67,9 @@ export function live(model: string, ready: () => void, refresh: () => void, ende
       stream.getTracks().forEach((t) => t.stop())
       return
     }
+    stream
+      .getAudioTracks()
+      .forEach((track) => track.addEventListener('ended', () => stop('Micrófono desconectado.'), { once: true }))
     await audio.audioWorklet.addModule(new URL(import.meta.env.BASE_URL + 'mic.js', document.baseURI))
     if (stopped) return
     const mic = new AudioWorkletNode(audio, 'microphone')

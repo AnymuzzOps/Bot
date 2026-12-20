@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
+    "test:browser": "node tests/browser.mjs --offline && node tests/browser.mjs",
     "dev:frontend": "npm run dev --workspace frontend",
     "dev:worker": "npm run dev --workspace worker",
     "build": "npm run build --workspace frontend && npm run typecheck --workspace worker",
@@ -18,6 +19,7 @@
   },
   "devDependencies": {
     "fake-indexeddb": "^6.2.9",
+    "playwright-core": "^1.66.1",
     "tsx": "^4.23.16"
   }
 }

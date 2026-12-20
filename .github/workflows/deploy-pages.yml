@@ -28,12 +28,12 @@ jobs:
 
       - name: Install dependencies
         working-directory: frontend
-        run: npm install --no-audit --no-fund --verbose --workspaces=false
+        run: npm ci --no-audit --no-fund --workspaces=false
 
       - name: Build frontend
         working-directory: frontend
         env:
-          VITE_API_URL: ${{ secrets.VITE_API_URL }}
+          VITE_API_URL: ${{ vars.VITE_API_URL || 'https://jarvis.benjamincorrales20.workers.dev' }}
           VITE_BASE_PATH: ./
         run: npm run build --workspaces=false
 

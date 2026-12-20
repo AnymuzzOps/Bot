@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useRef, useState } from 'react'
 import { Download, Moon, Save, Upload, UserRound } from 'lucide-react'
+import {enabled,hasAccessToken,setAccessToken} from '../lib/gemini'
 import { api, apiData } from '../lib/api'
 import type { Profile } from '../lib/types'
 import { useToast } from '../context/ToastContext'
@@ -12,6 +13,8 @@ export function SettingsPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge')
+  const [authorized,setAuthorized]=useState(hasAccessToken)
+  const tokenField=useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const { showToast } = useToast()
   const { theme, toggleTheme } = useTheme()
@@ -86,6 +89,22 @@ export function SettingsPage() {
           <div className="setting-row"><div><strong>Tema actual</strong><p>{theme === 'dark' ? 'Modo oscuro' : 'Modo claro'}</p></div><button className="button ghost" onClick={toggleTheme}>Cambiar tema</button></div>
         </article>
 
+        {enabled && <article className="panel-card full-settings-card">
+          <h3>Acceso privado a Jarvis</h3>
+          <p>La IA requiere un token de acceso. Se conserva solo hasta recargar. Nunca introduzcas la clave de Google.</p>
+          <form className="backup-actions" onSubmit={event=>{
+            event.preventDefault()
+            try {
+              setAccessToken(authorized?'':tokenField.current!.value.trim())
+              setAuthorized(hasAccessToken())
+              showToast(authorized?'Token retirado.':'Token en memoria. Se validará al usar la IA.')
+            } catch(error){showToast((error as Error).message,'error')}
+            finally { if(tokenField.current)tokenField.current.value='' }
+          }}>
+            {!authorized && <input aria-label="Token de Jarvis" ref={tokenField} type="password" autoComplete="off" required minLength={32}/>}
+            <button className="button ghost">{authorized?'Retirar token':'Usar token'}</button>
+          </form>
+        </article>}
         <article className="panel-card full-settings-card">
           <div className="settings-section-title"><Download size={21} /><div><h3>Respaldo de datos</h3><p>Exporta todo en JSON o recupera una copia anterior.</p></div></div>
           <div className="backup-actions">

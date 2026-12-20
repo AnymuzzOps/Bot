@@ -52,13 +52,23 @@ test('respaldo atómico y combinación sin duplicados', async () => {
 test('Worker limita origen y modelos, restringe el token y oculta secretos', async (t) => {
   const env = {
     ALLOWED_ORIGINS: 'https://bot.test',
+    JARVIS_ACCESS_TOKEN: 'z'.repeat(48),
+    LIVE_LIMIT: { limit: async () => ({ success: true }) },
     GEMINI_API_KEY: 'secret',
     LIMIT: { limit: async () => ({ success: true }) },
   }
   const send = (body: object, origin = env.ALLOWED_ORIGINS) =>
     worker.request(
       '/api/gemini',
-      { method: 'POST', headers: { origin, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      {
+        method: 'POST',
+        headers: {
+          origin,
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + env.JARVIS_ACCESS_TOKEN,
+        },
+        body: JSON.stringify(body),
+      },
       env,
     )
   const q = { kind: 'live', model: 'gemini-4-live' }
@@ -77,4 +87,88 @@ test('Worker limita origen y modelos, restringe el token y oculta secretos', asy
   const response = await send({ kind: 'embed', text: 'hola' })
   assert.equal(response.status, 429)
   assert.doesNotMatch(await response.text(), /secret/)
+})
+
+test('Worker privado, preflight, cuota general y cuota Live', async (t) => {
+  const token = 'x'.repeat(40)
+  const origin = 'https://bot.test'
+  const env = {
+    ALLOWED_ORIGINS: origin,
+    GEMINI_API_KEY: 'dummy',
+    JARVIS_ACCESS_TOKEN: token,
+    LIMIT: { limit: async () => ({ success: true }) },
+    LIVE_LIMIT: { limit: async () => ({ success: false }) },
+  }
+  const google = t.mock.method(globalThis, 'fetch', async () => Response.json({ embedding: { values: [1, 0] } }))
+  const send = (auth = '', body: object = { kind: 'embed', text: 'hola' }) =>
+    worker.request(
+      '/api/gemini',
+      {
+        method: 'POST',
+        headers: {
+          origin,
+          'Content-Type': 'application/json',
+          ...(auth ? { Authorization: 'Bearer ' + auth } : {}),
+        },
+        body: JSON.stringify(body),
+      },
+      env,
+    )
+  const preflight = await worker.request('/api/gemini', { method: 'OPTIONS', headers: { origin } }, env)
+  assert.equal(preflight.status, 204)
+  assert.match(preflight.headers.get('Access-Control-Allow-Headers')!, /Authorization/)
+  const denied = await send()
+  assert.equal(denied.status, 401)
+  assert.equal(denied.headers.get('Access-Control-Allow-Origin'), origin)
+  assert.equal((await send('invalid')).status, 401)
+  assert.equal((await send(token, { kind: 'live', model: 'gemini-4-live' })).status, 429)
+  assert.equal(google.mock.callCount(), 0)
+  assert.equal((await send(token)).status, 200)
+  const [url, options] = google.mock.calls[0].arguments
+  assert.match(url, /gemini-embedding-2:embedContent$/)
+  assert.equal(options.headers['x-goog-api-key'], 'dummy')
+  assert.doesNotMatch(JSON.stringify(options), new RegExp(token))
+  env.JARVIS_ACCESS_TOKEN = ''
+  assert.equal((await send()).status, 503)
+  env.LIMIT.limit = async () => ({ success: false })
+  assert.equal((await send()).status, 429)
+  env.GEMINI_API_KEY = ''
+  assert.equal((await send()).status, 503)
+  assert.equal(google.mock.callCount(), 1)
+})
+
+test('gestión por sección, edición, consulta y eliminación confirmada', async () => {
+  globalThis.confirm = () => true
+  const act = async (seccion: string, accion: string, id?: string, datos?: object) => {
+    const result = await execute({
+      name: 'gestionar',
+      args: { seccion, accion, ...(id ? { id } : {}), ...(datos ? { datos: JSON.stringify(datos) } : {}) },
+    })
+    assert.ok(!result.response.error, result.response.error)
+    return result.response.result as any
+  }
+  const patches = {
+    tasks: { status: 'completed' },
+    shopping: { purchased: true },
+    inventory: { quantity: 2 },
+    finances: { amount: 25 },
+    'recurring-expenses': { is_active: false },
+    calendar: { shift_type: 'morning' },
+    memories: { value: 'Verde' },
+  }
+  for (const [section, patch] of Object.entries(patches)) {
+    const [row] = await act(section, 'listar')
+    const updated = await act(section, 'editar', row.id, patch)
+    for (const [key, value] of Object.entries(patch)) assert.equal(updated[key], value)
+    if (section === 'calendar') assert.equal(updated.is_day_off, false)
+    await act(section, 'eliminar', row.id)
+    assert.deepEqual(await act(section, 'listar'), [])
+  }
+  await act('profile', 'editar', undefined, { full_name: 'Local', currency: 'USD' })
+  assert.equal((await act('profile', 'listar')).currency, 'USD')
+  assert.equal((await act('dashboard', 'listar')).finances.expense, 0)
+  assert.equal((await act('conversations', 'listar')).length, 2)
+  assert.ok(
+    (await execute({ name: 'gestionar', args: { seccion: 'conversations', accion: 'eliminar' } })).response.error,
+  )
 })
