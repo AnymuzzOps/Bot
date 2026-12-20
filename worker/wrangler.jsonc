@@ -1,6 +1,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "jarvis",
+  "keep_vars": true,
+  "secrets": {
+    "required": ["GEMINI_API_KEY", "JARVIS_ACCESS_TOKEN"]
+  },
   "main": "src/index.ts",
   "compatibility_date": "2026-07-01",
   "observability": {
