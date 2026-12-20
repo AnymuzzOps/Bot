@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react'
+import { Modal } from '../components/Modal'
+import type { Proposal } from '../lib/voiceActions'
 import { live } from '../lib/live'
 import { chat, enabled, hasAccessToken } from '../lib/gemini'
 import { textModels, liveModels } from '../../../worker/src/models'
@@ -28,13 +30,16 @@ export function ChatPage() {
 
   const [model, setModel] = useState(localStorage.getItem('bot.text') || textModels[0])
   const [voice, setVoice] = useState(localStorage.getItem('bot.voice') || liveModels[0])
+  const [proposal, setProposal] = useState<Proposal | null>(null)
+  const [speaker, setSpeaker] = useState('')
   const [voiceError, setVoiceError] = useState('')
   const [status, setStatus] = useState('')
   const stop = useRef<(() => void) | null>(null)
   const active = useRef(true)
   const toggle = () => {
     if (stop.current) return stop.current()
-    if(!hasAccessToken())return showToast('Jarvis requiere un token válido. Introdúcelo en Configuración.', 'error')
+    if (!hasAccessToken())
+      return showToast('Jarvis requiere un token válido. Introdúcelo en Configuración.', 'error')
     setVoiceError('')
     setStatus('Conectando…')
     stop.current = live(
@@ -42,10 +47,13 @@ export function ChatPage() {
       () => setStatus('Escuchando'),
       () => void load(),
       (error) => {
+        setSpeaker('')
         stop.current = null
         setStatus('')
         if (error) setVoiceError(error)
       },
+      setProposal,
+      setSpeaker,
     )
   }
 
@@ -160,7 +168,14 @@ export function ChatPage() {
           ) : (
             <strong>Modo local · Historial</strong>
           )}
-          {voiceError && <p role="alert" style={{flexBasis: '100%'}}>{voiceError}</p>}
+          {status && (
+            <p>{speaker ? 'Perfil de voz · ' + speaker : 'Puedes decir «Soy…» para elegir un perfil.'}</p>
+          )}
+          {voiceError && (
+            <p role="alert" style={{ flexBasis: '100%' }}>
+              {voiceError}
+            </p>
+          )}
           <button className="button ghost" disabled={!!status || sending} onClick={clear}>
             <Trash2 size={17} /> Limpiar
           </button>
@@ -194,6 +209,9 @@ export function ChatPage() {
                 {message.role === 'assistant' ? <Bot size={19} /> : <UserRound size={19} />}
               </div>
               <div className="message-bubble">
+                {typeof message.metadata?.speaker === 'string' && (
+                  <span className="message-author">{message.metadata.speaker}</span>
+                )}
                 {message.created_by_member && (
                   <span className="message-author">{message.created_by_member.name}</span>
                 )}
@@ -242,6 +260,26 @@ export function ChatPage() {
           </button>
         </form>
       </section>
+      <Modal
+        open={!!proposal}
+        title="¿Confirmas esta acción?"
+        size="small"
+        onClose={() => proposal?.decide(false)}
+      >
+        <p>{proposal?.summary}</p>
+        <p>Di «confirmo» o «cancela». Jarvis sigue escuchando.</p>
+        <div className="form-actions">
+          <button className="button ghost" onClick={() => stop.current?.()}>
+            Detener voz
+          </button>
+          <button className="button ghost" onClick={() => proposal?.decide(false)}>
+            Cancelar
+          </button>
+          <button className="button primary" onClick={() => proposal?.decide(true)}>
+            Confirmar
+          </button>
+        </div>
+      </Modal>
     </div>
   )
 }

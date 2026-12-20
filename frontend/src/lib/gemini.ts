@@ -1,3 +1,4 @@
+import type { Change } from './voiceActions'
 import { schemas } from './schemas'
 import { apiData, vectorCache } from './api'
 import { sections, textModels } from '../../../worker/src/models'
@@ -32,7 +33,10 @@ export async function request(body: object) {
     throw Error('Jarvis requiere un token válido. Introdúcelo en Configuración.')
   }
   const data = await res.json().catch(() => ({ error: 'Respuesta inválida del Worker.' }))
-  if (!res.ok || data.error) throw Object.assign(Error('HTTP ' + res.status + ' · ' + (data.error || 'Error de conexión.')), { retry: data.retry })
+  if (!res.ok || data.error)
+    throw Object.assign(Error('HTTP ' + res.status + ' · ' + (data.error || 'Error de conexión.')), {
+      retry: data.retry,
+    })
   return data
 }
 async function embed(text: string) {
@@ -70,8 +74,103 @@ export async function recall(query: string, onFallback?: () => void) {
     return rows.filter((x) => terms.some((t) => (x.key + ' ' + x.value).toLowerCase().includes(t))).slice(0, 5)
   }
 }
-type Call = { id?: string; name: string; args?: Record<string, string> }
-export async function execute({ id, name, args }: Call, active = () => true) {
+export type Call = { id?: string; name: string; args?: Record<string, any> }
+type VoiceChange = (change: Change) => Promise<unknown>
+const titles: Record<string, string> = {
+  tasks: 'Tareas',
+  shopping: 'Compras',
+  inventory: 'Inventario',
+  memories: 'Memoria',
+  finances: 'Finanzas',
+  'recurring-expenses': 'Gastos fijos',
+  profile: 'Perfil',
+  calendar: 'Calendario',
+}
+const fields: Record<string, string> = {
+  title: 'Tarea',
+  description: 'Descripción',
+  name: 'Nombre',
+  value: 'Información',
+  key: 'Recuerdo',
+  label: 'Turno',
+  quantity: 'Cantidad',
+  unit: 'Unidad',
+  category: 'Categoría',
+  priority: 'Prioridad',
+  status: 'Estado',
+  due_date: 'Vencimiento',
+  amount: 'Importe',
+  type: 'Movimiento',
+  currency: 'Moneda',
+  transaction_date: 'Fecha',
+  full_name: 'Nombre',
+  purchase_date: 'Compra',
+  expiration_date: 'Caducidad',
+  location: 'Ubicación',
+  notes: 'Notas',
+  purchased: 'Comprado',
+  shift_date: 'Día',
+  shift_type: 'Tipo de turno',
+  start_time: 'Inicio',
+  end_time: 'Fin',
+  importance: 'Importancia',
+  frequency: 'Frecuencia',
+  billing_day: 'Día de cobro',
+  next_billing_date: 'Próximo pago',
+  is_active: 'Activo',
+  is_day_off: 'Día libre',
+  payment_method: 'Forma de pago',
+  scope: 'Visibilidad',
+  start_date: 'Desde',
+  end_date: 'Hasta',
+  auto_create_transaction: 'Registro automático',
+  color: 'Color',
+}
+function describe(data: Record<string, unknown>) {
+  const values: Record<string, string> = {
+    income: 'ingreso',
+    expense: 'gasto',
+    pending: 'pendiente',
+    completed: 'completada',
+    high: 'alta',
+    medium: 'media',
+    low: 'baja',
+    monthly: 'mensual',
+    weekly: 'semanal',
+    daily: 'diaria',
+    yearly: 'anual',
+    day_off: 'día libre',
+    morning: 'mañana',
+    afternoon: 'tarde',
+    closing: 'cierre',
+    custom: 'personalizado',
+    shared: 'compartido',
+    personal: 'personal',
+  }
+  return Object.entries(data)
+    .filter(([key]) => Object.hasOwn(fields, key))
+    .map(([key, v]) => {
+      const value =
+        typeof v === 'boolean'
+          ? v
+            ? 'sí'
+            : 'no'
+          : v == null
+            ? 'sin valor'
+            : typeof v === 'string' && Object.hasOwn(values, v)
+              ? values[v]
+              : String(v)
+      return fields[key] + ' · ' + value
+    })
+    .join(', ')
+}
+export async function execute({ id, name, args }: Call, active = () => true, voice?: VoiceChange) {
+  async function applyChange(change: Change) {
+    if (!active()) throw Error('Acción cancelada.')
+    if (voice) return voice(change)
+    if (!confirm('¿Confirmas esta acción?\n' + change.summary)) throw Error('Cancelado. No repetir.')
+    return change.apply()
+  }
   try {
     if (name !== 'gestionar' || !args || !sections.includes(args.seccion) || !active())
       throw Error('Acción no disponible.')
@@ -81,9 +180,16 @@ export async function execute({ id, name, args }: Call, active = () => true) {
       if (accion === 'listar') return { id, name, response: { result: current } }
       if (accion !== 'editar') throw Error('Usa editar.')
       const theme = z.enum(['dark', 'light']).parse(JSON.parse(datos).theme)
-      if (!confirm('¿Cambiar al tema ' + (theme === 'dark' ? 'oscuro' : 'claro') + '?')) throw Error('Cancelado.')
-      window.dispatchEvent(new CustomEvent('bot-theme', { detail: theme }))
-      return { id, name, response: { result: theme } }
+      const result = await applyChange({
+        section: seccion,
+        action: accion,
+        summary: 'Cambiar al tema ' + (theme === 'dark' ? 'oscuro' : 'claro'),
+        apply: async () => {
+          window.dispatchEvent(new CustomEvent('bot-theme', { detail: theme }))
+          return theme
+        },
+      })
+      return { id, name, response: { result } }
     }
     const path = '/api/' + seccion
     if (accion === 'buscar' && seccion === 'memories' && consulta)
@@ -119,31 +225,48 @@ export async function execute({ id, name, args }: Call, active = () => true) {
       z.strictObject({ full_name: z.string().optional(), currency: z.string().optional() }).parse(body)
     const current = target ? (await apiData<any[]>(path)).find((x) => x.id === args.id) : null
     if (target && !current) throw Error('Registro inexistente.')
-    if (
-      !active() ||
-      !confirm(
-        '¿Confirmas ' +
-          accion +
-          ' en ' +
-          seccion +
-          '?\n' +
-          (current ? JSON.stringify(current) + '\n' : '') +
-          (body ? JSON.stringify(body) : ''),
-      )
-    )
-      throw Error('Cancelado. No repetir.')
-    const result = await apiData(path + target, {
-      method: { crear: 'POST', editar: 'PATCH', eliminar: 'DELETE' }[method],
+    const verb = { crear: 'Crear', editar: 'Editar', eliminar: 'Eliminar' }[method]
+    const previous = current ? describe(current) : ''
+    const summary =
+      verb +
+      ' en ' +
+      titles[seccion] +
+      '. ' +
+      previous +
+      (body ? (previous ? '. Cambios: ' : '') + describe(body) : '')
+    const result = await applyChange({
+      section: seccion,
+      action: method,
+      summary,
       body,
-      expectedUpdate: current?.updated_at,
+      apply: () =>
+        apiData(path + target, {
+          method: { crear: 'POST', editar: 'PATCH', eliminar: 'DELETE' }[method],
+          body,
+          expectedUpdate: current?.updated_at,
+        }),
     })
     return { id, name, response: { result } }
   } catch (e) {
-    return { id, name, response: { error: e instanceof Error ? e.message : 'Acción inválida' } }
+    return {
+      id,
+      name,
+      response: {
+        error:
+          e instanceof z.ZodError || e instanceof SyntaxError
+            ? 'Datos inválidos. Pide aclaración.'
+            : e instanceof Error
+              ? e.message
+              : 'Acción inválida',
+      },
+    }
   }
 }
-export const recordMessage = (role: Conversation['role'], content: string) =>
-  apiData<Conversation>('/api/conversations', { method: 'POST', body: { role, content } })
+export const recordMessage = (role: Conversation['role'], content: string, speaker?: string) =>
+  apiData<Conversation>('/api/conversations', {
+    method: 'POST',
+    body: { role, content, ...(speaker ? { metadata: { speaker } } : {}) },
+  })
 export async function chat(message: string, model: string, notify: (s: string) => void, active: () => boolean) {
   if (!enabled) throw Error('Configura el Worker para activar Gemini.')
   const history = await apiData<Conversation[]>('/api/conversations')

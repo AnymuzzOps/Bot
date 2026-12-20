@@ -1,3 +1,4 @@
+import { voiceInstructions, voiceTools } from './voice'
 import { bearerAuth } from 'hono/bearer-auth'
 import { googleRequest } from './google'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
@@ -94,8 +95,8 @@ app.post('/api/gemini', async (c) => {
                 generationConfig: { responseModalities: ['AUDIO'] },
                 inputAudioTranscription: {},
                 outputAudioTranscription: {},
-                tools,
-                systemInstruction,
+                tools: voiceTools,
+                systemInstruction: voiceInstructions(),
               },
             },
           ]
