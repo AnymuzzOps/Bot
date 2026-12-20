@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core'
 import { build, preview } from 'vite'
 const offline = process.argv.includes('--offline')
 process.env.VITE_API_URL = offline ? '' : 'https://jarvis.benjamincorrales20.workers.dev'
-process.env.VITE_BASE_PATH = './'
+process.env.VITE_BASE_PATH = '/Bot/'
 const outDir = await mkdtemp(join(tmpdir(), 'bot-dist-'))
 await build({ root: 'frontend', build: { outDir }, logLevel: 'error' })
 const server = await preview({
